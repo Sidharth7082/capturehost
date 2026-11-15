@@ -196,6 +196,8 @@ interface FakeCaddy {
   url: string;
   config: Record<string, unknown>;
   writes: number;
+  /** Flipped by the atomicity test to prove a failed write changes nothing. */
+  rejectWrites: boolean;
   stop: () => Promise<void>;
 }
 
@@ -232,6 +234,7 @@ async function startFakeCaddy(
     url: '',
     config: buildCaddyConfig(routes),
     writes: 0,
+    rejectWrites: options.rejectWrites ?? false,
     stop: async () => undefined,
   };
 
@@ -247,9 +250,25 @@ async function startFakeCaddy(
       return;
     }
 
-    if (options.rejectWrites && request.method !== 'GET') {
+    if (state.rejectWrites && request.method !== 'GET') {
       response.writeHead(500, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: 'nope' }));
+      return;
+    }
+
+    // Replace a whole server object — the one atomic write the client relies on.
+    if (request.method === 'POST' && /^\/config\/apps\/http\/servers\/[^/]+$/.test(url)) {
+      let body = '';
+      request.on('data', (chunk: Buffer) => {
+        body += chunk.toString();
+      });
+      request.on('end', () => {
+        const name = url.split('/')[5]!;
+        servers()[name] = JSON.parse(body) as { routes?: unknown[] };
+        state.writes += 1;
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{}');
+      });
       return;
     }
 
@@ -459,7 +478,9 @@ describe('CaddyService', () => {
     await service.sync('test');
 
     expect(managed()).toHaveLength(1);
-    expect(routes()).toContain(FOREIGN);
+    // Compared by tag, not identity: a real admin-API write re-serialises routes,
+    // so "untouched" means "still present with the same content".
+    expect(routes().some((route) => (route as { '@id'?: string })['@id'] === 'someone-else')).toBe(true);
   });
 
   it('removes only its own project routes on project delete', async () => {
@@ -634,5 +655,66 @@ describe('CaddyService', () => {
 
     expect(status.reachable).toBe(true);
     expect(status.drift).toBe(false);
+  });
+
+  // Regression for the bug that made a deployed site answer 404: the deploy
+  // rewrote routes by deleting them first, so any failure — or a reconcile that
+  // ran in that window — left the listener holding only the catch-all.
+  it('keeps the project route through a deploy and the reconcile that follows it', async () => {
+    await setup();
+    createDomain(testDb.db, { projectId, hostname: 'capture-club.localhost', now: Date.now() });
+
+    await service.sync('initial');
+    expect(managed()).toHaveLength(1);
+
+    // The blue/green swap points the domain at the new container's port, and the
+    // runtime row records it — exactly the order the deploy uses.
+    await service.applyRoutesForProject(projectId, 8102);
+    setProjectRuntime(testDb.db, projectId, { status: 'running', hostPort: 8102, containerId: 'c'.repeat(64) }, Date.now());
+
+    expect(managed()).toHaveLength(1);
+    expect(upstreamPortOf(managed()[0]!)).toBe(8102);
+    expect(String(routes().at(-1)!['@id'])).toBe('capturehost-catchall');
+
+    // Nobody hand-edits Caddy: the next scheduled reconcile must leave it alone.
+    const reconciled = await service.sync('scheduled');
+    expect(reconciled.drift).toBe(false);
+    expect(managed()).toHaveLength(1);
+    expect(upstreamPortOf(managed()[0]!)).toBe(8102);
+    expect(catchAllPresent()).toBe(true);
+  });
+
+  it('writes a deploy in one call and never disturbs another project\'s route', async () => {
+    await setup();
+    createDomain(testDb.db, { projectId, hostname: 'capture-club.localhost', now: Date.now() });
+    await service.sync('initial');
+
+    // Another project deployed on its own; its route must survive our deploy.
+    const foreign = buildAppRoute({ id: 999, hostname: 'other.capturehost.localhost' }, 8200, policy);
+    (fake.config as { apps: { http: { servers: Record<string, { routes: unknown[] }> } } })
+      .apps.http.servers.srv0!.routes = [FOREIGN, foreign, ...routes()];
+
+    const writesBefore = fake.writes;
+    await service.applyRoutesForProject(projectId, 8103);
+
+    expect(fake.writes).toBe(writesBefore + 1);
+    expect(managed().some((route) => String(route['@id']) === 'capturehost-999')).toBe(true);
+    expect(managed().some((route) => String(route['@id']) === 'capturehost-' + projectId)).toBe(true);
+  });
+
+  it('leaves the listener exactly as it was when the write fails', async () => {
+    await setup();
+    createDomain(testDb.db, { projectId, hostname: 'capture-club.localhost', now: Date.now() });
+    await service.sync('initial');
+
+    const before = JSON.stringify(routes());
+    fake.rejectWrites = true;
+
+    await expect(service.applyRoutesForProject(projectId, 8199)).rejects.toThrow();
+
+    // No half-written state: the domain route and the catch-all are still there.
+    expect(JSON.stringify(routes())).toBe(before);
+    expect(managed()).toHaveLength(1);
+    expect(catchAllPresent()).toBe(true);
   });
 });

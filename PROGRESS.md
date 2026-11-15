@@ -1594,6 +1594,41 @@ outside world yet:
 - Docs: `docs/ADD-YOUR-PROJECT.md` now documents the data volume, that nothing deletes
   it, and that backups do not cover it.
 
+### 2026-11-15 — Domain routes vanished after a deploy (root cause: delete-before-append)
+
+**Symptom.** A deployed project answered 404 on its own hostname while the app itself
+was healthy on its loopback port. Caddy held only `capturehost-catchall`; the domain
+rows were intact and the project was `running`.
+
+**Root cause.** The admin API cannot replace a route array in place (verified live:
+`PUT /config/apps/http/servers/srv0/routes` answers `409 key already exists: routes`,
+and `POST` on that path appends). So every write was implemented as *delete the managed
+routes, then POST them back one at a time* — in `writeRoutes()` and in
+`applyRoutesForProject()`, which additionally deleted the global catch-all. Between the
+delete and the last append the listener holds no domain route, and any failure inside
+that window (or a reconcile that ran while the desired set was momentarily empty) left
+exactly the observed state: only the catch-all. A deploy that hits this looks "live"
+because the container is healthy; only the hostname is broken.
+
+**Fix (decision 101).** Writes now go through `replaceRoutes()`, which POSTs the *whole
+server object* (`{...raw, routes}`) — one atomic admin-API call, verified to answer 200
+on a live Caddy and to leave the app serving. `assemble()` keeps routes this app does not
+own in their original order, puts managed routes next and the 404 catch-all last.
+`writeRoutes`, `applyRoutesForProject` and `removeRoutesForProject` all use it;
+`appendRoutes`/`deleteRoutes` are gone. A failed write now changes nothing instead of
+leaving a half-written listener.
+
+**Tests.** `tests/domains.test.ts` gained three: the route survives a deploy *and* the
+reconcile after it (`drift: false`, still on the new port, catch-all last); a deploy is a
+single write and leaves another project's route alone; a rejected write leaves the route
+list byte-identical. The pre-existing "never touches routes it did not create" assertion
+now compares by `@id` — identity cannot survive an HTTP round-trip, which the old
+in-process append path had quietly relied on.
+
+**Verified live.** With the bug state still present (only the catch-all), one scheduled
+reconcile with the new code restored `capturehost-7` and `capturehost-9` with the
+catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No hand edits.
+
 ## 10. How to resume (for the next agent)
 
 1. Read this file completely.

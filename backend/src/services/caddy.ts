@@ -78,6 +78,11 @@ interface ServerRef {
    * appends it. Getting this wrong is a 500, so the distinction is tracked.
    */
   hasRoutes: boolean;
+  /**
+   * The server object exactly as Caddy returned it (listen, automatic_https,
+   * routes…). Kept so a rewrite can POST the whole object back in one write.
+   */
+  raw: Record<string, unknown>;
 }
 
 export class CaddyService {
@@ -216,6 +221,7 @@ export class CaddyService {
           name,
           hasRoutes,
           routes: hasRoutes ? (server.routes as Record<string, unknown>[]) : [],
+          raw: { ...(server as Record<string, unknown>) },
         };
       }
     }
@@ -248,31 +254,48 @@ export class CaddyService {
   }
 
   /**
-   * Rewrites the routes this app owns, leaving everything else untouched.
+   * Writes the app's managed routes in ONE admin-API call.
    *
-   * The admin API appends on POST and deletes by @id; it cannot replace a whole
-   * array (PUT answers "key already exists"). So a rewrite is: delete every
-   * route we tagged, then POST the full desired list in one array — which also
-   * creates the list when it does not exist yet.
+   * The route array cannot be replaced in place: PUT answers "key already exists:
+   * routes" (verified against a live Caddy), and POST on the array appends. But
+   * POST on the *server object* replaces it wholesale, so the whole server is
+   * re-sent with a new routes array. That matters: the old delete-then-append
+   * sequence had a window in which the listener held no domain routes, and a
+   * failure inside it left only the catch-all — which is exactly how a deployed
+   * site started answering 404 until the next reconcile.
+   *
+   * Routes this app does not own are preserved, in their original order.
+   */
+  private async replaceRoutes(server: ServerRef, routes: Record<string, unknown>[]): Promise<void> {
+    const next = { ...server.raw, routes };
+    await this.api('POST', `/config/apps/http/servers/${server.name}`, next);
+    server.raw = next;
+    server.routes = routes;
+    server.hasRoutes = routes.length > 0;
+  }
+
+  /** Assembles the final list: foreign routes, then ours, then the 404 last. */
+  private assemble(server: ServerRef, managed: Record<string, unknown>[]): Record<string, unknown>[] {
+    const foreign = server.routes.filter((route) => !isManagedRoute(route));
+    return [...foreign, ...managed, buildCatchAllRoute()];
+  }
+
+  /**
+   * Rewrites the routes this app owns, leaving everything else untouched.
    */
   private async writeRoutes(server: ServerRef, desired: Record<string, unknown>[]): Promise<void> {
     const current = server.routes.filter(isManagedRoute);
     const currentById = new Map(current.map((route) => [String(route['@id']), route]));
     const desiredById = new Map(desired.map((route) => [String(route['@id']), route]));
 
-    // Routes that are no longer wanted, or whose behaviour changed.
-    const stale = current
-      .filter((route) => {
-        const id = String(route['@id']);
-        if (id === CATCH_ALL_TAG) return false;
+    const stale = current.filter((route) => {
+      const id = String(route['@id']);
+      if (id === CATCH_ALL_TAG) return false;
+      const wanted = desiredById.get(id);
+      return wanted === undefined || routeFingerprint(route) !== routeFingerprint(wanted);
+    });
 
-        const wanted = desiredById.get(id);
-        return wanted === undefined || routeFingerprint(route) !== routeFingerprint(wanted);
-      })
-      .map((route) => String(route['@id']));
-
-    // Routes that are missing, or were just removed above to be replaced.
-    const toAppend = desired.filter((route) => {
+    const toWrite = desired.filter((route) => {
       const id = String(route['@id']);
       const existing = currentById.get(id);
       return existing === undefined || routeFingerprint(existing) !== routeFingerprint(route);
@@ -284,44 +307,9 @@ export class CaddyService {
       String(server.routes.at(-1)?.['@id']) === CATCH_ALL_TAG &&
       routeFingerprint(catchAll) === routeFingerprint(buildCatchAllRoute());
 
-    if (stale.length === 0 && toAppend.length === 0 && catchAllOk) return;
+    if (stale.length === 0 && toWrite.length === 0 && catchAllOk) return;
 
-    // The 404 has to stay last. Anything appended now would land after it, so
-    // whenever we write anything, it is removed and re-added at the end.
-    await this.deleteRoutes([...stale, ...(catchAllOk && toAppend.length === 0 ? [] : [CATCH_ALL_TAG])]);
-    await this.appendRoutes(server, [...toAppend, buildCatchAllRoute()]);
-  }
-
-  /**
-   * Appends routes, respecting the array/single-object asymmetry above.
-   * After the first append the list exists, so the rest go one by one.
-   */
-  private async appendRoutes(server: ServerRef, routes: Record<string, unknown>[]): Promise<void> {
-    if (routes.length === 0) return;
-
-    const path = `/config/apps/http/servers/${server.name}/routes`;
-
-    if (!server.hasRoutes) {
-      // The list does not exist yet: POST takes the whole array.
-      await this.api('POST', path, routes);
-      server.hasRoutes = true;
-      return;
-    }
-
-    for (const route of routes) {
-      await this.api('POST', path, route);
-    }
-  }
-
-  /** Deletes one batch of managed routes by tag, ignoring unknown ones. */
-  private async deleteRoutes(tags: string[]): Promise<void> {
-    for (const tag of tags) {
-      try {
-        await this.api('DELETE', `/id/${tag}`);
-      } catch {
-        // 404: somebody else already removed it. Nothing to repair.
-      }
-    }
+    await this.replaceRoutes(server, this.assemble(server, desired));
   }
 
   private serialise<T>(operation: () => Promise<T>): Promise<T> {
@@ -435,11 +423,16 @@ export class CaddyService {
 
       if (upToDate) return;
 
-      // Replace exactly this project's routes and re-append the catch-all last,
-      // so the ordering survives every deploy.
-      await this.deleteRoutes([...targets.map((target) => routeTag(target.id)), CATCH_ALL_TAG]);
+      // Keep every other project's routes exactly as they are and swap only this
+      // project's, in a single write — a deploy must never blank the listener.
+      const mine = new Set(targets.map((target) => routeTag(target.id)));
+      const others = server.routes.filter(
+        (route) => isManagedRoute(route)
+          && String(route['@id']) !== CATCH_ALL_TAG
+          && !mine.has(String(route['@id'])),
+      );
 
-      await this.appendRoutes(server, [...desired, buildCatchAllRoute()]);
+      await this.replaceRoutes(server, this.assemble(server, [...others, ...desired]));
     });
   }
 
@@ -461,10 +454,16 @@ export class CaddyService {
         if (!domain || domain.project_id === projectId) tags.push(tag);
       }
 
-      await this.deleteRoutes([...tags, CATCH_ALL_TAG]);
+      const doomed = new Set(tags);
+      const keep = server.routes.filter(
+        (route) => isManagedRoute(route)
+          && String(route['@id']) !== CATCH_ALL_TAG
+          && !doomed.has(String(route['@id'])),
+      );
 
-      // Put the 404 back last: without it an unknown host would answer 200.
-      await this.appendRoutes(server, [buildCatchAllRoute()]);
+      // One write: the remaining routes plus a fresh 404 last. No window without
+      // a catch-all, so an unknown host never answers 200.
+      await this.replaceRoutes(server, this.assemble(server, keep));
     });
   }
 
