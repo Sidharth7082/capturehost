@@ -19,7 +19,7 @@ repository **before** you press Deploy:
 | A **GitHub repository you own**, reachable over HTTPS | Only `https://github.com/owner/repo` is accepted. SSH URLs and other hosts are refused by schema. |
 | A **`Dockerfile` in the repository** | Default path `Dockerfile`, or any other path you set. Nothing is generated, and buildpack-style detection does not exist. |
 | The app **listens on the container port you declare** (default `80`), on `0.0.0.0` | CaptureHost publishes `127.0.0.1:<hostPort>` → `<containerPort>` and health-checks through it. It does **not** inject a `PORT` variable. An app bound to `127.0.0.1` *inside* the container is unreachable. |
-| No expectation of **persistent writes** | No volumes are ever mounted. The container starts fresh from the image on every deploy; anything written inside is lost on the next one. |
+| No expectation of **persistent writes** by default | Applications mount no bind mounts and no host paths. The container starts fresh from the image on every deploy, so anything written inside is lost. If your app needs to keep files, turn on its **data volume** (see below). |
 
 Two more things worth knowing before you invest time:
 
@@ -179,10 +179,33 @@ The three things that bite an API specifically:
 2. **One port.** Only the container port you declared is published; a second
    listener (metrics, gRPC, admin) is unreachable. gRPC specifically does **not**
    work: the route is HTTP/1.1, there is no h2c transport configured.
-3. **There is no persistent disk.** No volumes are mounted for applications, so
-   anything your API writes to its own filesystem is gone on the next deploy. Keep
-   state in a linked database (Databases → New database → Clone/Upload/Empty) or in
-   an external object store.
+3. **There is no persistent disk unless you ask for one.** By default no volumes
+   are mounted, so anything your API writes to its own filesystem is gone on the
+   next deploy. Two options: keep state in a linked database (Databases → New
+   database → Clone/Upload/Empty), or turn on the project's **data volume**, which
+   mounts `capturehost-appdata-<projectId>` at `/data` (see
+   [§ Your project's data volume](#your-projects-data-volume)).
+
+### Your project's data volume
+
+A project can keep files across deploys in one Docker **named volume**:
+
+- Toggle it in the project form (Resource limits → “Keep data in a volume”) or on
+  the project's Settings tab. It applies the next time a container is created.
+- The mount is always `/data`, and the volume name is always
+  `capturehost-appdata-<projectId>` — derived from the row id by
+  `buildContainerCreateOptions()`, never from input, so a project cannot name
+  another project's volume or a host path.
+- Write your state under `/data` and point your app at it, e.g.
+  `ENV CAPTURE_DATA_DIR=/data` or `-d /data/app.sqlite`. Make sure the directory
+  is writable by the container's user: create it and `chown` it in your Dockerfile,
+  because Docker seeds a fresh volume from the image's own `/data` contents.
+- **Nothing is deleted for you.** Turning the toggle off, or deleting the project,
+  keeps the volume and everything in it. Purging is a manual step:
+  `docker volume rm capturehost-appdata-<projectId>`.
+- **Backups do not cover it.** CaptureHost's backup feature covers its own
+  database and linked Postgres databases, not application volumes. Back your app's
+  data up with its own export (for example Capture Club's `⚙ → export library`).
 
 Two working examples live in [`examples/`](../examples/README.md) — FastAPI (port 8000) and Express (port 8080), both built and run against the real container policy. The shape:
 
@@ -216,8 +239,9 @@ cron container you run yourself.
 Every container is built by `services/containerPolicy.ts` — the only place a
 container config is produced — and re-validated before it is sent to Docker.
 
-**Cannot:** be privileged, use host networking / PID / IPC, mount a bind or a
-volume, get a device, reach the Docker socket, or add any capability outside
+**Cannot:** be privileged, use host networking / PID / IPC, mount a bind mount, or
+mount any volume other than the project's own data volume, get a device, reach the
+Docker socket, or add any capability outside
 `NET_BIND_SERVICE`, `CHOWN`, `SETUID`, `SETGID`. There is no exec-into-container
 endpoint and no way to create a container from the UI.
 
@@ -307,7 +331,8 @@ Honest list, so you do not go looking for features that are not there:
 - **`healthPath` is not exposed in the UI.** The API accepts it and the probe uses
   it, but the form does not ask for one, so health is "the process stayed up". A
   project that needs a real readiness URL has to set it through the API.
-- **No volumes, no compose, no multi-service projects, no build args.**
+- **No compose, no multi-service projects, no build args.** One named data volume
+  per project is the only mount available.
 - **Webhooks need a tunnel** before GitHub can reach them.
 - **Public/HTTPS mode is untested**; local mode is HTTP on port 8080.
 - **The deployment queue is in memory.** A backend restart drops queued builds; the

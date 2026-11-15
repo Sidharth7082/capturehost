@@ -57,6 +57,8 @@ const CreateProjectSchema = z.object({
   pidsLimit: z.coerce.number().int().min(16).max(4096).optional(),
   // Validated against the capability allowlist inside the safety policy.
   capabilities: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
+  // Decision 99: keep state in the project's own named volume at /data.
+  dataVolume: z.boolean().optional(),
   token: OptionalTokenSchema,
 });
 
@@ -76,6 +78,9 @@ const UpdateProjectSchema = z.object({
   memoryLimitMb: z.coerce.number().int().min(64).max(65_536).optional(),
   pidsLimit: z.coerce.number().int().min(16).max(4096).optional(),
   capabilities: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
+  // Turning this off stops mounting the volume on the next deploy; the volume
+  // and everything in it are kept (purging is a manual `docker volume rm`).
+  dataVolume: z.boolean().optional(),
   token: z.string().trim().max(255).nullable().optional(),
 });
 
@@ -133,6 +138,7 @@ function toProjectDto(project: ProjectRow, config: AppConfig) {
       maxCpu: config.deploy.cpuMax,
     },
     capabilities: project.capabilities.split(',').filter(Boolean),
+    dataVolume: project.data_volume === 1,
     hasToken: project.github_token_encrypted !== null,
     hasWebhookSecret: project.webhook_secret_encrypted !== null,
     createdAt: project.created_at,
@@ -201,6 +207,7 @@ export function registerProjectRoutes(app: AppInstance, deps: ProjectRoutesDeps)
       memoryLimitMb: limits.memoryLimitMb,
       pidsLimit: limits.pidsLimit,
       capabilities: serializeCapabilities(body.capabilities),
+      dataVolume: body.dataVolume ?? false,
       webhookSecretEncrypted: encryptString(webhookSecret, config.encryptionKey, 'project.webhook_secret'),
       githubTokenEncrypted: body.token
         ? encryptString(body.token, config.encryptionKey, 'project.github_token')
@@ -274,6 +281,7 @@ export function registerProjectRoutes(app: AppInstance, deps: ProjectRoutesDeps)
         ...(body.capabilities === undefined
           ? {}
           : { capabilities: serializeCapabilities(body.capabilities) }),
+        ...(body.dataVolume === undefined ? {} : { dataVolume: body.dataVolume }),
       },
       Date.now(),
     );

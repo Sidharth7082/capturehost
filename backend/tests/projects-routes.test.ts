@@ -1,6 +1,7 @@
 import WebSocket from 'ws';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createProject, getProject } from '../src/db/projects.repo.js';
+import { appDataVolumeName } from '../src/services/containerPolicy.js';
 import { createFakeDeployments, type FakeDeployments } from './deployFake.js';
 import { startApp, type AuthedApp } from './appHarness.js';
 
@@ -482,5 +483,102 @@ describe('websocket: /ws/deployments/:depId/logs', () => {
     });
 
     expect(code).toBe(1008);
+  });
+});
+
+/**
+ * Decision 99: the data volume is a project setting with a hard boundary —
+ * it is derived from the id, and deleting the project (or turning the flag off)
+ * must never delete the volume itself.
+ */
+describe('project data volume setting', () => {
+  it('creates a project with the volume flag and stores it', async () => {
+    const id = await createDemo({ dataVolume: true });
+
+    const response = await harness.app.inject({
+      method: 'GET',
+      url: `/api/projects/${id}`,
+      headers: { cookie },
+    });
+    const body = response.json() as { project: { dataVolume: boolean } };
+
+    expect(body.project.dataVolume).toBe(true);
+    expect(getProject(harness.db, id)?.data_volume).toBe(1);
+  });
+
+  it('defaults to no volume', async () => {
+    const id = await createDemo();
+    expect(getProject(harness.db, id)?.data_volume).toBe(0);
+  });
+
+  it('can turn the volume off without changing which volume it refers to', async () => {
+    const id = await createDemo({ dataVolume: true });
+    const before = appDataVolumeName(id);
+
+    const patch = await harness.app.inject({
+      method: 'PATCH',
+      url: `/api/projects/${id}`,
+      headers: authHeaders(),
+      payload: { dataVolume: false },
+    });
+    expect(patch.statusCode).toBe(200);
+    expect(getProject(harness.db, id)?.data_volume).toBe(0);
+
+    // Same id, same volume name: the data is still there when it is turned back on.
+    expect(appDataVolumeName(id)).toBe(before);
+  });
+
+  it('deleting a project removes the container and images but never the volume', async () => {
+    // A managed container has to carry the CaptureHost label, so this case gets
+    // its own harness with one in place.
+    const managedId = 'd'.repeat(64);
+    const local = await startApp({
+      deployments: fake.service,
+      dockerSpecs: [
+        {
+          id: managedId,
+          name: 'capturehost-demo-app-1',
+          image: 'capturehost/demo-app:abc1234',
+          state: 'running',
+          labels: { 'capturehost.managed': 'true', 'capturehost.project': '1' },
+        },
+      ],
+    });
+
+    try {
+      const login = await local.login();
+      const headers = { cookie: login.cookie, 'x-csrf-token': login.csrfToken };
+      const created = await local.app.inject({
+        method: 'POST',
+        url: '/api/projects',
+        headers,
+        payload: { ...validProject, dataVolume: true },
+      });
+      const id = (created.json() as { project: { id: number } }).project.id;
+      local.db.prepare('UPDATE projects SET container_id = ? WHERE id = ?').run(managedId, id);
+
+      const response = await local.app.inject({
+        method: 'DELETE',
+        url: `/api/projects/${id}?confirm=${validProject.name}`,
+        headers,
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(getProject(local.db, id)).toBeNull();
+
+      // The container and the images are gone; nothing volume-shaped was touched.
+      expect(local.docker.calls.some((call) => call.startsWith('remove:'))).toBe(true);
+      expect(local.docker.calls.some((call) => /volume/i.test(call))).toBe(false);
+    } finally {
+      await local.close();
+    }
+  });
+
+  it('has no way to delete a volume from the docker service at all', async () => {
+    // Structural guard: the project delete path can only call DockerService,
+    // and that surface has no volume method, so a volume cannot be purged here.
+    const { DockerService } = await import('../src/services/docker.js');
+    const methods = Object.getOwnPropertyNames(DockerService.prototype).filter((name) => /volume/i.test(name));
+    expect(methods).toEqual([]);
   });
 });

@@ -33,6 +33,7 @@ export function NewProjectModal({ open, onClose, onCreated }: Props): JSX.Elemen
   const [advanced, setAdvanced] = useState(false);
   const [memory, setMemory] = useState('512');
   const [cpu, setCpu] = useState('0.5');
+  const [dataVolume, setDataVolume] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   /** How the repository is chosen: the connected GitHub account, or a pasted URL. */
@@ -66,6 +67,7 @@ export function NewProjectModal({ open, onClose, onCreated }: Props): JSX.Elemen
         containerPort: Number(containerPort),
         memoryLimitMb: Number(memory) || undefined,
         cpuLimit: Number(cpu) || undefined,
+        ...(dataVolume ? { dataVolume: true } : {}),
         ...(token.trim() ? { token: token.trim() } : {}),
       });
 
@@ -225,6 +227,23 @@ export function NewProjectModal({ open, onClose, onCreated }: Props): JSX.Elemen
               <input className="input" value={cpu} inputMode="decimal" onChange={(event) => setCpu(event.target.value)} />
             </label>
           </div>
+        ) : null}
+
+        {advanced ? (
+          <label className="field">
+            <span className="field__label">
+              <input
+                type="checkbox"
+                checked={dataVolume}
+                onChange={(event) => setDataVolume(event.target.checked)}
+              />{' '}
+              Keep data in a volume
+            </span>
+            <span className="field__hint">
+              Mounts <code>capturehost-appdata-&lt;id&gt;</code> at <code>/data</code> so the container's files survive a
+              redeploy. Turn it on only if the app actually writes there.
+            </span>
+          </label>
         ) : null}
 
         {error ? <div className="form-error">{error}</div> : null}

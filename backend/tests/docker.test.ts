@@ -287,3 +287,27 @@ describe('action rate limiter', () => {
     expect(limiter.consume('s', start + 1500).allowed).toBe(true);
   });
 });
+
+/**
+ * Regression: a build goes silent while `RUN npm ci` runs, and the 30 s
+ * interactive socket timeout used to abort it with a bare "aborted".
+ */
+describe('build client', () => {
+  const config = testConfig();
+
+  it('drops the inactivity timeout for the deployment pipeline', () => {
+    const service = new DockerService({ config, logger: silentLogger });
+    const build = service.buildClient() as unknown as { modem: { timeout: number } };
+    const interactive = service.rawClient() as unknown as { modem: { timeout: number } };
+
+    expect(build.modem.timeout).toBe(0);
+    expect(interactive.modem.timeout).toBe(config.docker.timeoutMs);
+  });
+
+  it('still points at the same daemon', () => {
+    const service = new DockerService({ config, logger: silentLogger });
+    const build = service.buildClient() as unknown as { modem: { host: string; port: number } };
+    expect(build.modem.host).toBe(new URL(config.docker.hostUrl).hostname);
+    expect(build.modem.port).toBe(Number(new URL(config.docker.hostUrl).port || 2375));
+  });
+});

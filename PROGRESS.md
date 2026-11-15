@@ -12,10 +12,10 @@ Last updated: 2026-11-09 (session 28 — databases: clone an existing one, or up
 
 | Item | Value |
 |---|---|
-| Current phase | **Phase 6 — backups, alerts, production: DONE**. All six phases built. |
-| Verified state | 340 backend tests pass (18 files) + 21 launcher unit tests, `tsc` clean both packages, `npm audit` 0 vulns, real deploy of `Sidharth7082/capturehost-test-app` live on 127.0.0.1:8101, screenshots at 1440 and 390 — suite re-run in session 17 |
-| Last commit | `b81aca0 feat(cli): change:password to rotate the admin password from a shell` |
-| Next action | none — the build is complete; production runner is option A (systemd, `deploy/systemd/`) |
+| Current phase | **Phase 8 — project data volumes: DONE** (decision 90). Phases 0–6 closed, 7 (databases) closed. |
+| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container |
+| Last commit | see `git log --oneline -1` (session 29) |
+| Next action | none — nothing is queued. Auth on the deployed app is deliberately out of scope until it gets a public hostname (see §8) |
 
 ---
 
@@ -32,6 +32,8 @@ Legend: `[ ]` not started · `[~]` in progress · `[x]` done + verified by runni
 | 4 | GitHub deploy: clone, build, webhook HMAC, rollback | `[x]` |
 | 5 | Domains + Caddy admin API + HTTPS | `[x]` |
 | 6 | Backups, notifications, retention, doctor, production setup | `[x]` |
+| 7 | Databases: create, clone, import, backups, data browser, SQL editor | `[x]` |
+| 8 | Project data volumes (decision 90) + first real app (`capture-club`) deployed | `[x]` |
 
 ---
 
@@ -670,8 +672,50 @@ way a container is created is the deploy pipeline, which owns the safety policy.
 98. **A failed import removes the database it created.** `discard()` removes the
     container and the row, so a broken archive does not leave an empty "broken" shell
     behind for the operator to find later.
+99. **An application may mount exactly one named volume: its own.** Owner-approved
+    on 2026-11-15 (asked for as "decision 90"; logged as 99 because that number was
+    taken). `projects.data_volume` (migration 013, default 0) turns on
+    `capturehost-appdata-<projectId>` at `/data`, named by
+    `appDataVolumeName(projectId)` from the row id — never from input, so a project
+    cannot name another project's volume or any host path. `buildContainerCreateOptions`
+    builds it and `assertSafeContainerOptions(options, expectedVolume)` re-checks the
+    finished payload: at most one mount, `Type: volume`, that source, target `/data`,
+    not read-only, no `BindOptions`/`VolumeOptions`, and `Binds: []` unchanged. A
+    payload that claims the volume without mounting it is refused too. Nothing is
+    ever deleted: turning the flag off, or deleting the project, keeps the volume
+    (`DockerService` has no volume method at all — a test asserts the prototype has
+    none), and the UI/docs name the manual `docker volume rm`.
+100. **The deployment pipeline gets its own docker client with no inactivity
+    timeout.** `DOCKER_TIMEOUT_MS` (30 s) is an interactivity budget; a `docker build`
+    emits nothing while `RUN npm ci` / `pip install` / `apt-get` runs, so dockerode
+    tore the build down with a bare `aborted` ~35 s into the first capture-club
+    build. `DockerService.buildClient()` returns a second client with `timeout: 0`
+    against the same proxy; builds stay bounded by `DEPLOY_BUILD_TIMEOUT_MS`. Proof:
+    the same context builds fine through the socket proxy with `curl` (200, full
+    stream) while the pipeline aborted.
 
 ## 8. Known gaps / deliberate deferrals
+
+- **Application volumes are not backed up.** CaptureHost's backup feature covers its
+  own database and linked Postgres databases; a project's data volume has no snapshot
+  path. The deployed app owns its backup (Capture Club exports a zip from its own UI),
+  and the operator has to copy that file somewhere. Snapshotting volumes was not
+  built — `VOLUMES: 0` on the socket proxy means this process cannot even read them.
+
+- **The deployed app has no authentication.** `capture-club` is reachable at
+  `capture-club.localhost:8080` on loopback only, which is the same bar as every
+  other project here. It holds private artwork, so **auth is a prerequisite before any
+  public hostname/DNS record** — deliberately out of scope for this pass.
+
+- **A redeploy briefly 404s the project's hostname.** The domain route is rebuilt
+  during the post-swap Caddy sync; one probe caught the window (404 from the
+  catch-all, then 200 a moment later, same data). Self-healing, but do not publish a
+  hostname as "instantly consistent" straight after a deploy.
+
+- **capture-club's archive import buffers the whole zip.** A 272 MB export restored in
+  2.1 s but took the container from ~114 MiB to 576 MiB (`unzipSync` holds the archive
+  and the inflated entries at once). It fit the 1 GB limit; the 512 MB default would
+  have been OOM-killed. The fix is a streaming unzip in its own repo.
 
 - **`healthPath` is API-only.** The deploy pipeline honours it (a 2xx probe on the
   published port), but the project form never asks for one, so in the UI health is
@@ -1518,6 +1562,37 @@ outside world yet:
   table (python/node/docker/git per platform), the docker-group note and the everyday
   commands.
 - Launcher tests 21 → 24.
+
+### Session 29 — project data volumes, and Capture Club running on CaptureHost
+
+- Owner approved one named volume per project (asked as "decision 90", logged as 99
+  because that number was taken). Migration `013_project_data_volume.sql`,
+  `appDataVolumeName()` + `Mounts` in `containerPolicy.ts`, hardened
+  `assertSafeContainerOptions(options, expectedVolume)`, `projects.data_volume` through
+  the repo/routes/zod schema, and a toggle in the new-project form and on Settings.
+- Fixed a real pipeline bug found while deploying: dockerode inherited the 30 s
+  `DOCKER_TIMEOUT_MS`, so any build whose `RUN` step went quiet aborted with a bare
+  `aborted`. `DockerService.buildClient()` (timeout 0) is now what the pipeline uses;
+  decision 100 has the evidence.
+- `capture-club` (separate repo) gained a Dockerfile: node:22-bookworm-slim multi-stage,
+  production deps only, runs as `node`, `/data` created and chowned,
+  `CAPTURE_DATA_DIR=/data` (the name the code reads), `HOST=0.0.0.0` honoured with a
+  127.0.0.1 default for local runs.
+- Deployed: project #8, deployment #42 live on 127.0.0.1:8102, then #43 after a
+  redeploy to prove persistence. Volume `capturehost-appdata-8` → `/data`,
+  container uid 1000, `capture.db` created there and nothing in `/app/data`.
+  Domain `capture-club.localhost` added through the app's own path (validate →
+  createDomain → audit `local-cli (hermes)` → `caddy.sync`), serving 200 through
+  Caddy on 127.0.0.1:8080.
+- Proof run: 24 synthetic NovelAI PNGs (283 MB) imported, exported as a 272 MB zip,
+  uploaded to the deployed container — restored in 2.1 s, 24 images, backup written to
+  `/data/backup`; peak RSS 576 MiB of the 1 GiB limit, no OOM, no restart. After
+  deploying #43 the same 24 images are served from the new container.
+- Tests: 519 passed / 2 skipped (was 499), `tsc` clean both packages, frontend build
+  clean. New: 13 policy tests, 5 route tests (including "deleting a project never
+  removes the volume" and "DockerService has no volume method"), 2 build-client tests.
+- Docs: `docs/ADD-YOUR-PROJECT.md` now documents the data volume, that nothing deletes
+  it, and that backups do not cover it.
 
 ## 10. How to resume (for the next agent)
 

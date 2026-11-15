@@ -537,6 +537,8 @@ export function SettingsTab({ project, onChanged }: { project: Project; onChange
   const [webhook, setWebhook] = useState<WebhookInfo | null>(null);
   const [memory, setMemory] = useState(String(project.limits.memoryLimitMb));
   const [cpu, setCpu] = useState(String(project.limits.cpuLimit));
+  const [volume, setVolume] = useState(project.dataVolume);
+  const [volumeSaving, setVolumeSaving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [typed, setTyped] = useState('');
@@ -624,11 +626,55 @@ export function SettingsTab({ project, onChanged }: { project: Project; onChange
         </div>
       </Card>
 
+      <Card title="Data volume" subtitle="Keeps the container's own files across redeploys.">
+        <label className="field">
+          <span className="field__label">
+            <input
+              type="checkbox"
+              checked={volume}
+              onChange={(event) => setVolume(event.target.checked)}
+            />{' '}
+            Mount <code>capturehost-appdata-{project.id}</code> at <code>/data</code>
+          </span>
+          <span className="field__hint">
+            Turning this off stops mounting it on the next deploy — the volume and everything in it are kept.
+            Purging is a manual step: <code>docker volume rm capturehost-appdata-{project.id}</code>.
+          </span>
+        </label>
+        <div className="card__actions">
+          <span className="card__actions__note">Applies the next time the container is created.</span>
+          <Button
+            variant="primary"
+            disabled={volumeSaving || volume === project.dataVolume}
+            onClick={() => {
+              setVolumeSaving(true);
+              void updateProject(project.id, { dataVolume: volume })
+                .then(async () => {
+                  toast.push('Data volume saved', {
+                    message: 'It applies the next time the container is created.',
+                    tone: 'success',
+                  });
+                  await onChanged();
+                })
+                .catch((err: unknown) =>
+                  toast.push('Could not save the data volume setting', {
+                    message: err instanceof ApiError ? err.message : 'Unknown error',
+                    tone: 'danger',
+                  }),
+                )
+                .finally(() => setVolumeSaving(false));
+            }}
+          >
+            Save
+          </Button>
+        </div>
+      </Card>
+
       <Card title="Danger zone" className="card--danger">
         <div className="danger-row">
           <p className="muted">
             Deleting removes the container, the images built for this project and its deployment history. This cannot
-            be undone.
+            be undone. {project.dataVolume ? 'Its data volume is kept — remove it by hand if you mean it.' : ''}
           </p>
           <Button variant="danger" onClick={() => setDeleteOpen(true)}>
             Delete project

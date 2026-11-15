@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appDataVolumeName,
   assertSafeContainerOptions,
   buildContainerCreateOptions,
   clampResources,
@@ -222,5 +223,75 @@ describe('assertSafeContainerOptions', () => {
 
   it('refuses a payload with no HostConfig at all', () => {
     expect(() => assertSafeContainerOptions({ Image: 'x' })).toThrow(/HostConfig/);
+  });
+});
+
+/**
+ * Decision 99: a project may keep its state in exactly one named volume.
+ * These tests pin both halves — the volume is created when asked for, and no
+ * other mount can sneak into the payload alongside it.
+ */
+describe('project data volume', () => {
+  const withVolume = { ...baseRequest, persistData: true };
+
+  it('mounts the derived volume at /data and nothing else', () => {
+    const { options } = buildContainerCreateOptions(withVolume, limits);
+    const config = host(options);
+
+    expect(config.Mounts).toEqual([
+      { Type: 'volume', Source: 'capturehost-appdata-1', Target: '/data', ReadOnly: false },
+    ]);
+    // Still no bind mounts: a named volume is not a host path.
+    expect(config.Binds).toEqual([]);
+  });
+
+  it('mounts nothing when the project does not ask for it', () => {
+    const { options } = buildContainerCreateOptions(baseRequest, limits);
+    expect(host(options).Mounts).toEqual([]);
+  });
+
+  it('names the volume from the project id, and the name is stable', () => {
+    expect(appDataVolumeName(7)).toBe('capturehost-appdata-7');
+    const first = buildContainerCreateOptions({ ...withVolume, projectId: 7 }, limits);
+    const second = buildContainerCreateOptions({ ...withVolume, projectId: 7, deploymentId: 99 }, limits);
+    expect(host(first.options).Mounts).toEqual(host(second.options).Mounts);
+  });
+
+  it('refuses project ids that cannot name a volume', () => {
+    expect(() => appDataVolumeName(0)).toThrow(/invalid/i);
+    expect(() => appDataVolumeName(-3)).toThrow(/invalid/i);
+    expect(() => appDataVolumeName(1.5)).toThrow(/invalid/i);
+  });
+
+  const tampers: [string, (options: Record<string, unknown>) => void][] = [
+    ['a foreign volume', (o) => ((host(o).Mounts as Record<string, unknown>[])[0]!.Source = 'someone-elses-data')],
+    ['a different target', (o) => ((host(o).Mounts as Record<string, unknown>[])[0]!.Target = '/etc')],
+    ['a bind masquerading as a volume', (o) => ((host(o).Mounts as Record<string, unknown>[])[0]!.Type = 'bind')],
+    ['a read-only data volume', (o) => ((host(o).Mounts as Record<string, unknown>[])[0]!.ReadOnly = true)],
+    ['a second mount', (o) => (host(o).Mounts as Record<string, unknown>[]).push({
+      Type: 'volume',
+      Source: 'another-volume',
+      Target: '/more',
+    })],
+    ['mount options', (o) => ((host(o).Mounts as Record<string, unknown>[])[0]!.VolumeOptions = { Labels: {} })],
+    ['a bind mount next to the volume', (o) => (host(o).Binds = ['/:/host'])],
+  ];
+
+  for (const [name, tamper] of tampers) {
+    it(`refuses ${name}`, () => {
+      const { options } = buildContainerCreateOptions(withVolume, limits);
+      tamper(options);
+      expect(() => assertSafeContainerOptions(options, 'capturehost-appdata-1')).toThrow(/not allowed/i);
+    });
+  }
+
+  it('refuses the volume when the caller did not expect one', () => {
+    const { options } = buildContainerCreateOptions(withVolume, limits);
+    expect(() => assertSafeContainerOptions(options)).toThrow(/not allowed/i);
+  });
+
+  it('refuses a payload that claims the volume but does not mount it', () => {
+    const { options } = buildContainerCreateOptions(baseRequest, limits);
+    expect(() => assertSafeContainerOptions(options, 'capturehost-appdata-1')).toThrow(/not allowed/i);
   });
 });

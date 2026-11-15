@@ -401,6 +401,8 @@ export class DeploymentService {
           cpuLimit: resources.cpuLimit,
           pidsLimit: resources.pidsLimit,
           capabilities: project.capabilities.split(',').filter(Boolean),
+          // Decision 99: a project that opts in gets its own named volume at /data.
+          persistData: project.data_volume === 1,
         },
         this.config.deploy,
       );

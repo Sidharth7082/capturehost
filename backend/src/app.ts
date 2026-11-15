@@ -242,7 +242,8 @@ export async function buildApp(options: BuildAppOptions): Promise<AppInstance> {
       db,
       config,
       logger,
-      client: docker.rawClient?.() ?? new Docker({ host: config.docker.hostUrl.replace(/^tcp:\/\//, '') }),
+      // Builds go silent while npm/pip/apt run; the 30 s UI timeout would abort them.
+      client: docker.buildClient?.() ?? docker.rawClient?.() ?? new Docker({ host: config.docker.hostUrl.replace(/^tcp:\/\//, '') }),
       onLog: (deploymentId, line) => logHub.publish(deploymentId, line),
       caddy,
       integrationToken: () => github.tokenForClone(),

@@ -52,6 +52,8 @@ export interface Project {
   lastDeployedAt: number | null;
   limits: ProjectLimits;
   capabilities: string[];
+  /** Decision 99: state is kept in the project's own named volume at /data. */
+  dataVolume: boolean;
   hasToken: boolean;
   hasWebhookSecret: boolean;
   createdAt: number;
@@ -86,6 +88,7 @@ export interface CreateProjectInput {
   healthPath?: string;
   memoryLimitMb?: number;
   cpuLimit?: number;
+  dataVolume?: boolean;
   token?: string;
 }
 
@@ -99,6 +102,7 @@ export interface UpdateProjectInput {
   cpuLimit?: number;
   pidsLimit?: number;
   capabilities?: string[];
+  dataVolume?: boolean;
   token?: string | null;
 }
 

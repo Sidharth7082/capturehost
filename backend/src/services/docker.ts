@@ -512,6 +512,26 @@ export class DockerService {
     return this.docker;
   }
 
+  /**
+   * Client for the build pipeline, with no inactivity timeout.
+   *
+   * `DOCKER_TIMEOUT_MS` (30 s by default) is an *interactivity* budget: the UI
+   * must not hang on a slow daemon. A `docker build` emits nothing while a
+   * `RUN npm ci` / `pip install` / `apt-get` runs, so the same socket timeout
+   * aborts the build with a bare "aborted" — which reads like a broken
+   * Dockerfile. Builds are bounded by `DEPLOY_BUILD_TIMEOUT_MS` in the pipeline
+   * instead, so this client deliberately passes `timeout: 0`.
+   */
+  buildClient(): Docker {
+    const url = new URL(this.config.docker.hostUrl);
+    return new Docker({
+      host: url.hostname,
+      port: Number(url.port || 2375),
+      protocol: url.protocol === 'https:' ? 'https' : 'http',
+      timeout: 0,
+    });
+  }
+
   // ---------------------------------------------------------------- helpers
 
   isProtected(info: { name: string; id: string; labels: Record<string, string> }): {

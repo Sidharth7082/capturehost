@@ -23,6 +23,8 @@ export interface ProjectRow {
   last_deployed_at: number | null;
   webhook_secret_encrypted: string | null;
   github_token_encrypted: string | null;
+  /** 1 = mount capturehost-appdata-<id> at /data (Decision 99). */
+  data_volume: number;
   created_at: number;
   updated_at: number;
 }
@@ -60,7 +62,7 @@ export type DeploymentState = (typeof DEPLOYMENT_STATES)[number];
 const PROJECT_COLUMNS = `
   id, name, slug, repo_url, branch, dockerfile_path, container_port, host_port, health_path,
   cpu_limit, memory_limit_mb, pids_limit, capabilities, status, container_id, current_deployment_id,
-  last_deployed_at, webhook_secret_encrypted, github_token_encrypted, created_at, updated_at`;
+  last_deployed_at, webhook_secret_encrypted, github_token_encrypted, data_volume, created_at, updated_at`;
 
 export function listProjects(db: Db): ProjectRow[] {
   return db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects ORDER BY created_at DESC`).all() as ProjectRow[];
@@ -91,6 +93,8 @@ export interface CreateProjectInput {
   pidsLimit: number;
   /** CSV. Optional here so callers that do not care get the policy default. */
   capabilities?: string;
+  /** Mount capturehost-appdata-<id> at /data. Defaults to off. */
+  dataVolume?: boolean;
   webhookSecretEncrypted: string | null;
   githubTokenEncrypted: string | null;
   now: number;
@@ -101,14 +105,18 @@ export function createProject(db: Db, input: CreateProjectInput): number {
     .prepare(
       `INSERT INTO projects
          (name, slug, repo_url, branch, dockerfile_path, container_port, health_path,
-          cpu_limit, memory_limit_mb, pids_limit, capabilities, webhook_secret_encrypted,
+          cpu_limit, memory_limit_mb, pids_limit, capabilities, data_volume, webhook_secret_encrypted,
           github_token_encrypted, status, created_at, updated_at)
        VALUES
          (@name, @slug, @repoUrl, @branch, @dockerfilePath, @containerPort, @healthPath,
-          @cpuLimit, @memoryLimitMb, @pidsLimit, @capabilities, @webhookSecretEncrypted,
+          @cpuLimit, @memoryLimitMb, @pidsLimit, @capabilities, @dataVolume, @webhookSecretEncrypted,
           @githubTokenEncrypted, 'idle', @now, @now)`,
     )
-    .run({ ...input, capabilities: input.capabilities ?? DEFAULT_CAPABILITIES_CSV });
+    .run({
+      ...input,
+      capabilities: input.capabilities ?? DEFAULT_CAPABILITIES_CSV,
+      dataVolume: input.dataVolume ? 1 : 0,
+    });
 
   return Number(result.lastInsertRowid);
 }
@@ -124,13 +132,15 @@ export interface UpdateProjectInput {
   memoryLimitMb?: number;
   pidsLimit?: number;
   capabilities?: string;
+  /** Turning this off stops mounting the volume; it never deletes it. */
+  dataVolume?: boolean;
 }
 
 export function updateProject(db: Db, id: number, input: UpdateProjectInput, now: number): void {
   const sets: string[] = ['updated_at = @now'];
   const params: Record<string, unknown> = { id, now };
 
-  const map: Record<keyof UpdateProjectInput, string> = {
+  const map: Record<Exclude<keyof UpdateProjectInput, 'dataVolume'>, string> = {
     name: 'name',
     slug: 'slug',
     branch: 'branch',
@@ -143,10 +153,16 @@ export function updateProject(db: Db, id: number, input: UpdateProjectInput, now
     capabilities: 'capabilities',
   };
 
-  for (const [key, column] of Object.entries(map) as [keyof UpdateProjectInput, string][]) {
+  for (const [key, column] of Object.entries(map) as [keyof typeof map, string][]) {
     if (input[key] === undefined) continue;
     sets.push(`${column} = @${key}`);
     params[key] = input[key];
+  }
+
+  // better-sqlite3 refuses booleans, so this column is written as 0/1.
+  if (input.dataVolume !== undefined) {
+    sets.push('data_volume = @dataVolume');
+    params.dataVolume = input.dataVolume ? 1 : 0;
   }
 
   db.prepare(`UPDATE projects SET ${sets.join(', ')} WHERE id = @id`).run(params);

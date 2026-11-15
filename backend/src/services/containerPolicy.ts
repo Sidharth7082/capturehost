@@ -40,6 +40,11 @@ export interface ContainerRequest {
   pidsLimit: number;
   /** Capabilities to add back after dropping ALL. Validated against the allowlist. */
   capabilities?: readonly string[];
+  /**
+   * Mount the project's own named data volume at /data (Decision 99).
+   * The volume name is derived from projectId below, never supplied by a caller.
+   */
+  persistData?: boolean;
 }
 
 export interface BuiltContainer {
@@ -129,6 +134,22 @@ function assertPort(value: number, label: string): void {
   }
 }
 
+/** Where a project's persistent data volume is mounted inside its container. */
+export const APP_DATA_TARGET = '/data';
+
+/**
+ * The one named volume a project may mount (Decision 99).
+ *
+ * Derived from the row id, exactly like the database volume: a caller cannot
+ * name a volume, so it cannot reach another project's data or any host path.
+ */
+export function appDataVolumeName(projectId: number): string {
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw AppError.badRequest('Project id is invalid', 'invalid_project_id');
+  }
+  return `capturehost-appdata-${projectId}`;
+}
+
 /** Validates env keys so nothing can smuggle a newline or an "=" into the entry. */
 function buildEnvList(env: Record<string, string>): string[] {
   return Object.entries(env)
@@ -170,6 +191,9 @@ export function buildContainerCreateOptions(request: ContainerRequest, limits: C
   const capabilities = parseCapabilities(request.capabilities);
   const name = `capturehost-${request.projectSlug}-${request.deploymentId}`;
   const portKey = `${request.containerPort}/tcp`;
+  // Exactly one optional named volume, named from the project id (Decision 99).
+  // No host path is ever involved, so this is not a bind mount.
+  const dataVolume = request.persistData ? appDataVolumeName(request.projectId) : null;
 
   const options = {
     name,
@@ -195,6 +219,10 @@ export function buildContainerCreateOptions(request: ContainerRequest, limits: C
       SecurityOpt: ['no-new-privileges:true'],
       // Bind mounts are never constructed — no host paths, no docker.sock.
       Binds: [],
+      // The single sanctioned mount: the project's own named data volume.
+      Mounts: dataVolume
+        ? [{ Type: 'volume', Source: dataVolume, Target: APP_DATA_TARGET, ReadOnly: false }]
+        : [],
       Devices: [],
       // Published only on loopback; Caddy fronts it in Phase 5.
       PortBindings: { [portKey]: [{ HostIp: '127.0.0.1', HostPort: String(request.hostPort) }] },
@@ -210,7 +238,7 @@ export function buildContainerCreateOptions(request: ContainerRequest, limits: C
     },
   };
 
-  assertSafeContainerOptions(options);
+  assertSafeContainerOptions(options, dataVolume ?? undefined);
   return { name, options };
 }
 
@@ -220,14 +248,32 @@ export function buildContainerCreateOptions(request: ContainerRequest, limits: C
  * Belt and braces: even if someone later edits the builder above, or a future
  * code path builds options some other way, this refuses anything that would
  * hand a container more power than the policy allows.
+ *
+ * `expectedVolume` is the only mount this app will ever accept, and it must be
+ * the caller's own derived data volume at APP_DATA_TARGET. Everything else —
+ * a second mount, a bind, a different source, a read-only variant — is refused.
  */
-export function assertSafeContainerOptions(options: Record<string, unknown>): void {
+export function assertSafeContainerOptions(options: Record<string, unknown>, expectedVolume?: string): void {
   const host = options.HostConfig as Record<string, unknown> | undefined;
   if (!host) throw unsafe('missing HostConfig');
 
   if (host.Privileged === true || host.Privileged === 'true') throw unsafe('privileged mode');
   if (Array.isArray(host.Binds) && host.Binds.length > 0) throw unsafe('bind mounts');
-  if (Array.isArray(host.Mounts) && host.Mounts.length > 0) throw unsafe('mounts');
+
+  const mounts = Array.isArray(host.Mounts) ? (host.Mounts as Record<string, unknown>[]) : [];
+  if (mounts.length > 0) {
+    if (!expectedVolume) throw unsafe('mounts');
+    if (mounts.length > 1) throw unsafe('more than one mount');
+    const mount = mounts[0] as Record<string, unknown>;
+    if (String(mount.Type) !== 'volume') throw unsafe('a mount that is not a named volume');
+    if (mount.Source !== expectedVolume) throw unsafe(`volume "${String(mount.Source)}"`);
+    if (mount.Target !== APP_DATA_TARGET) throw unsafe(`mount target "${String(mount.Target)}"`);
+    if (mount.ReadOnly === true) throw unsafe('a read-only data volume');
+    if (mount.BindOptions !== undefined || mount.VolumeOptions !== undefined) throw unsafe('mount options');
+  } else if (expectedVolume) {
+    throw unsafe('a missing data volume');
+  }
+
   if (Array.isArray(host.Devices) && host.Devices.length > 0) throw unsafe('devices');
   if (Array.isArray(host.VolumeDriver)) throw unsafe('volume driver');
 
