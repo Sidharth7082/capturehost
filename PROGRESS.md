@@ -4,7 +4,7 @@
 > Any AI agent or human resuming work: read this file top to bottom BEFORE
 > touching code. Update it at the end of every work session. Never leave it stale.
 
-Last updated: 2026-11-09 (session 28 — databases: clone an existing one, or upload a dump)
+Last updated: 2026-11-27 (Capture Club deployment — session 30)
 
 ---
 
@@ -13,9 +13,9 @@ Last updated: 2026-11-09 (session 28 — databases: clone an existing one, or up
 | Item | Value |
 |---|---|
 | Current phase | **Phase 8 — project data volumes: DONE** (decision 90). Phases 0–6 closed, 7 (databases) closed. |
-| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container |
-| Last commit | see `git log --oneline -1` (session 29) |
-| Next action | none — nothing is queued. Auth on the deployed app is deliberately out of scope until it gets a public hostname (see §8) |
+| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed at `af0facc` (deployment 149, `capturehost-capture-club-149`, port 8102); `/api/auth/config` reports `enforced: true`, old container 148 removed, public host 200 |
+| Last commit | see `git log --oneline -1` (session 30) |
+| Next action | none — Capture Club is live at `af0facc`; auth is enforced on the public host and the old container is gone. |
 
 ---
 
@@ -1628,6 +1628,29 @@ in-process append path had quietly relied on.
 **Verified live.** With the bug state still present (only the catch-all), one scheduled
 reconcile with the new code restored `capturehost-7` and `capturehost-9` with the
 catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No hand edits.
+
+### 2026-11-27 — Capture Club deployed from `af0facc`
+
+- Fast-forwarded the project branch from `c19deec` to `af0facc` and deployed project 8
+  through `hermes-deploy.ts`. Deployment **149** is `live`; new container
+  `capturehost-capture-club-149` runs `capturehost/capture-club:af0facc` on
+  `127.0.0.1:8102`.
+- Pre-deploy DB backup:
+  `/home/capture/backups/capture-club-20261127-2013-pre-main-merge.db` (mode 600,
+  434 MB, sha256 `a8995a8ef5ead95da566eee76da3bd466360b8c7f5049381a669efe310664adc`,
+  integrity `ok`, 1,013 images / 4 users / 26 sessions).
+- Verified: `/` and `/api/health` 200 on 8102 and over the public host; the served
+  `index-CZtS4zEY.js` contains the new “recovered from embedded data” marker;
+  `/api/auth/config` → `{"enforced":true}`; after the age gate,
+  `/api/novelai/runs`, `/api/images` and `/media/nope.png` answer 401.
+- The new app still mounts `capturehost-appdata-8` at `/data`; schema has
+  `novelai_mixes` / `novelai_runs`, integrity `ok`, and the pre-deploy counts are
+  unchanged. Old container `capturehost-capture-club-148` was stopped and removed
+  after the new one passed health. The deploy-helper token was revoked.
+- Ledger caveat: deployment 148 says `c19deec`, but its actual running container was
+  `9434ac1`; the `c19deec` image tag is absent. The rollback image that exists is
+  `capturehost/capture-club:9434ac1` (ID `sha256:1034c451…`). Resolve the ledger the next
+  time rollback is exercised; do not assume the deployment row's tag.
 
 ## 10. How to resume (for the next agent)
 
