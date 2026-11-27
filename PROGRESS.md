@@ -13,9 +13,9 @@ Last updated: 2026-11-27 (Capture Club deployment — session 30)
 | Item | Value |
 |---|---|
 | Current phase | **Phase 8 — project data volumes: DONE** (decision 90). Phases 0–6 closed, 7 (databases) closed. |
-| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed three times: deployment 149 at `af0facc` (20:14), the Mixer/Test UI refresh at `91f1e48` (deployment 150), and the V4.5 model choice at `45e62b1` (deployment 151, `capturehost-capture-club-151`, port 8102). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
+| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed four times: deployment 149 at `af0facc` (20:14), the Mixer/Test UI refresh at `91f1e48` (deployment 150), the V4.5 model choice at `45e62b1` (deployment 151), and editable steps/guidance at `fd13bce` (deployment 152, `capturehost-capture-club-152`, port 8100). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
 | Last commit | see `git log --oneline -1` (session 30) |
-| Next action | none — Capture Club is live at `45e62b1` with the Mixer/Test UI refresh and the V5 / V4.5 model choice; auth is enforced on the public host. |
+| Next action | none — Capture Club is live at `fd13bce` with the Mixer/Test UI, the V5 / V4.5 model choice, and editable steps/guidance; auth is enforced on the public host. |
 
 ---
 
@@ -1673,9 +1673,8 @@ catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No
 
 ### 2026-11-27 — V5 / V4.5 model choice deployed (`45e62b1`)
 
-- Deployment **151** is `live`; `capturehost-capture-club-151` runs
-  `capturehost/capture-club:45e62b1` on `127.0.0.1:8102`. Old 150 was removed after health;
-  only 151 is running.
+- Deployment **151** was `live` at the time; `capturehost-capture-club-151` ran
+  `capturehost/capture-club:45e62b1` on `127.0.0.1:8102`. It is superseded by deployment 152.
 - Pre-deploy DB backup:
   `/home/capture/backups/capture-club-20261127-2121-pre-v45-deploy.db` (mode 600, 434 MB,
   sha256 `39c62ac5b027bf1130da847160a55620b3082bb3f91ef1bf562bbf81ddad544f`,
@@ -1686,6 +1685,23 @@ catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No
   401 after the age gate.
 - V4.5 request details and the fixture/browser proof live in Capture Club’s
   `docs/WORKLOG.md`. The real V4.5 API has not been called in CI.
+
+### 2026-11-27 — Editable steps and guidance deployed (`fd13bce`)
+
+- Deployment **152** is `live`; `capturehost-capture-club-152` runs
+  `capturehost/capture-club:fd13bce` on `127.0.0.1:8100`. Old 151 was removed after health;
+  only 152 is running. Public assets are `index-BlLmSwTM.js` / `index-D5xWt4Ni.css` and
+  `NovelAiTestPanel-CjiEx89f.js`.
+- The Test panel now edits steps (1–50) and guidance (0–10); changing either re-plans and
+  re-prices the run. Medium effort locks steps at 14. The browser check edits steps to 28 and
+  guidance to 6, then asserts the V4.5 multipart request carries both values.
+- Pre-deploy DB backup:
+  `/home/capture/backups/capture-club-20261127-2131-pre-steps-deploy.db` (mode 600, 434 MB,
+  sha256 `7bfa2ba5f920bb9003865a708e3032b35a06d5c5796ca0257bea53388deaa8ab`,
+  integrity `ok`, 1,015 images / 4 users / 26 sessions).
+- Gates: 404 Capture Club tests pass; lint/build/smoke clean; `check:novelai`
+  `failures: []`; `check:builder` `failures: []`; `npm audit --omit=dev` 0 vulnerabilities.
+  CSP is enforced and `/api/novelai/runs` / `/api/images` answer 401 after the age gate.
 
 ## 10. How to resume (for the next agent)
 
