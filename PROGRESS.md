@@ -13,9 +13,9 @@ Last updated: 2026-11-27 (Capture Club deployment — session 30)
 | Item | Value |
 |---|---|
 | Current phase | **Phase 8 — project data volumes: DONE** (decision 90). Phases 0–6 closed, 7 (databases) closed. |
-| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed five times: deployment 149 at `af0facc` (20:14), the Mixer/Test UI refresh at `91f1e48` (deployment 150), the V4.5 model choice at `45e62b1` (deployment 151), editable steps/guidance at `fd13bce` (deployment 152), and the permanent mix gallery at `f33d1dd` (deployment 153, `capturehost-capture-club-153`, port 8102). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
+| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed six times: deployment 149 at `af0facc` (20:14), the Mixer/Test UI refresh at `91f1e48` (deployment 150), the V4.5 model choice at `45e62b1` (deployment 151), editable steps/guidance at `fd13bce` (deployment 152), the permanent mix gallery at `f33d1dd` (deployment 153), and auto-save + ten-example cards at `6b7ac2c` (deployment 154, `capturehost-capture-club-154`, port 8100). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
 | Last commit | see `git log --oneline -1` (session 30) |
-| Next action | none — Capture Club is live at `f33d1dd` with the Mixer/Test UI, V5 / V4.5, editable steps/guidance and the permanent mix gallery; auth is enforced on the public host. |
+| Next action | none — Capture Club is live at `6b7ac2c` with the Mixer/Test UI, V5 / V4.5, editable steps/guidance, the permanent mix gallery and auto-saved creations; auth is enforced on the public host. |
 
 ---
 
@@ -1718,6 +1718,25 @@ catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No
 - Gates: 404 tests pass; smoke covers `/mix-gallery` at 1440 and 390; `check:novelai` includes
   a save → reload gallery → open in Mixer flow; `check:builder` clean; 0 production
   vulnerabilities. CSP is enforced.
+
+### 2026-11-27 — Auto-saved creations and ten-example cards (`6b7ac2c`)
+
+- Deployment **154** is `live`; `capturehost-capture-club-154` runs
+  `capturehost/capture-club:6b7ac2c` on `127.0.0.1:8100`. Old 153 was removed after health;
+  only 154 is running. Public assets are `index-CFJdBJ0y.js` / `index-B07z1-hC.css` and
+  `NovelAiTestPanel-C9gLffrL.js`.
+- Every finished normal Test image is auto-imported into the library and linked to the matching
+  saved mix (a dated mix is created if needed); contract checks are skipped. The Test panel has
+  a default-on, persisted **Auto-save every finished image…** toggle. The mix API returns at
+  most the ten newest examples per mix; older links remain in `novelai_mix_examples` but are not
+  sent to the gallery.
+- Pre-deploy DB backup:
+  `/home/capture/backups/capture-club-20261127-2310-pre-autosave-deploy.db` (mode 600, 435 MB,
+  sha256 `c95774e33e3d511e97fc6d9dbe5373ad60b377804690f6124f7d6aa004030138`,
+  integrity `ok`, 1,017 images / 4 users / 26 sessions / 3 mixes / 3 examples).
+- Gates: 405 tests pass; lint/build/smoke clean; `check:novelai` includes the auto-save and
+  gallery flows; `check:builder` clean; 0 production vulnerabilities. `/mix-gallery` is 200;
+  `/api/novelai/mixes` is 401 after the age gate.
 
 ## 10. How to resume (for the next agent)
 
