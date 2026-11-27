@@ -13,9 +13,9 @@ Last updated: 2026-11-27 (Capture Club deployment — session 30)
 | Item | Value |
 |---|---|
 | Current phase | **Phase 8 — project data volumes: DONE** (decision 90). Phases 0–6 closed, 7 (databases) closed. |
-| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed four times: deployment 149 at `af0facc` (20:14), the Mixer/Test UI refresh at `91f1e48` (deployment 150), the V4.5 model choice at `45e62b1` (deployment 151), and editable steps/guidance at `fd13bce` (deployment 152, `capturehost-capture-club-152`, port 8100). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
+| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed five times: deployment 149 at `af0facc` (20:14), the Mixer/Test UI refresh at `91f1e48` (deployment 150), the V4.5 model choice at `45e62b1` (deployment 151), editable steps/guidance at `fd13bce` (deployment 152), and the permanent mix gallery at `f33d1dd` (deployment 153, `capturehost-capture-club-153`, port 8102). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
 | Last commit | see `git log --oneline -1` (session 30) |
-| Next action | none — Capture Club is live at `fd13bce` with the Mixer/Test UI, the V5 / V4.5 model choice, and editable steps/guidance; auth is enforced on the public host. |
+| Next action | none — Capture Club is live at `f33d1dd` with the Mixer/Test UI, V5 / V4.5, editable steps/guidance and the permanent mix gallery; auth is enforced on the public host. |
 
 ---
 
@@ -1702,6 +1702,22 @@ catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No
 - Gates: 404 Capture Club tests pass; lint/build/smoke clean; `check:novelai`
   `failures: []`; `check:builder` `failures: []`; `npm audit --omit=dev` 0 vulnerabilities.
   CSP is enforced and `/api/novelai/runs` / `/api/images` answer 401 after the age gate.
+
+### 2026-11-27 — Permanent mix gallery deployed (`f33d1dd`)
+
+- Deployment **153** is `live`; `capturehost-capture-club-153` runs
+  `capturehost/capture-club:f33d1dd` on `127.0.0.1:8102`. Old 152 was removed after health;
+  only 153 is running. Public assets are `index-ChSb83ek.js` / `index-CXxPAwwP.css`.
+- `/mix-gallery` is served by the SPA (200) and the Mixer now saves rosters directly to the
+  gallery. The page shows the 3 existing saved mixes (3 linked examples) after sign-in; the
+  API stays private (`/api/novelai/mixes` is 401 after the age gate).
+- Pre-deploy DB backup:
+  `/home/capture/backups/capture-club-20261127-2206-pre-gallery-deploy.db` (mode 600, 434 MB,
+  sha256 `bbfa05154fd43cbd3f4cdbfcc81cebf121b999da7653f1e1b27faf87a1d6d04f`,
+  integrity `ok`, 1,016 images / 4 users / 26 sessions / 3 mixes / 3 examples).
+- Gates: 404 tests pass; smoke covers `/mix-gallery` at 1440 and 390; `check:novelai` includes
+  a save → reload gallery → open in Mixer flow; `check:builder` clean; 0 production
+  vulnerabilities. CSP is enforced.
 
 ## 10. How to resume (for the next agent)
 
