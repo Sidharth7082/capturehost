@@ -13,9 +13,9 @@ Last updated: 2026-11-27 (Capture Club deployment — session 30)
 | Item | Value |
 |---|---|
 | Current phase | **Phase 8 — project data volumes: DONE** (decision 90). Phases 0–6 closed, 7 (databases) closed. |
-| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed twice: deployment 149 at `af0facc` (20:14), then the Mixer/Test UI refresh at `91f1e48` (deployment 150, `capturehost-capture-club-150`, port 8100). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
+| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed three times: deployment 149 at `af0facc` (20:14), the Mixer/Test UI refresh at `91f1e48` (deployment 150), and the V4.5 model choice at `45e62b1` (deployment 151, `capturehost-capture-club-151`, port 8102). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
 | Last commit | see `git log --oneline -1` (session 30) |
-| Next action | none — Capture Club is live at `91f1e48` with the Mixer/Test UI refresh; auth is enforced on the public host. |
+| Next action | none — Capture Club is live at `45e62b1` with the Mixer/Test UI refresh and the V5 / V4.5 model choice; auth is enforced on the public host. |
 
 ---
 
@@ -1669,6 +1669,23 @@ catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No
   `/api/images` and `/media` answer 401.
 - Capture Club’s UI pass is recorded in its `docs/WORKLOG.md`; this dashboard only tracks the
   deployment row and backup.
+
+
+### 2026-11-27 — V5 / V4.5 model choice deployed (`45e62b1`)
+
+- Deployment **151** is `live`; `capturehost-capture-club-151` runs
+  `capturehost/capture-club:45e62b1` on `127.0.0.1:8102`. Old 150 was removed after health;
+  only 151 is running.
+- Pre-deploy DB backup:
+  `/home/capture/backups/capture-club-20261127-2121-pre-v45-deploy.db` (mode 600, 434 MB,
+  sha256 `39c62ac5b027bf1130da847160a55620b3082bb3f91ef1bf562bbf81ddad544f`,
+  integrity `ok`, 1,014 images / 4 users / 26 sessions).
+- Served assets include `NovelAiTestPanel-C2LRbytP.js` with `Generation model`, `V4.5 Full`,
+  `nai-diffusion-4-5-full` and the new `.ntest-model-choice` CSS. CSP is enforced;
+  `/api/auth/config` is `{"enforced":true}`; `/api/novelai/runs` and `/api/images` answer
+  401 after the age gate.
+- V4.5 request details and the fixture/browser proof live in Capture Club’s
+  `docs/WORKLOG.md`. The real V4.5 API has not been called in CI.
 
 ## 10. How to resume (for the next agent)
 
