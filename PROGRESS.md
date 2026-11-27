@@ -13,9 +13,9 @@ Last updated: 2026-11-27 (Capture Club deployment — session 30)
 | Item | Value |
 |---|---|
 | Current phase | **Phase 8 — project data volumes: DONE** (decision 90). Phases 0–6 closed, 7 (databases) closed. |
-| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed at `af0facc` (deployment 149, `capturehost-capture-club-149`, port 8102); `/api/auth/config` reports `enforced: true`, old container 148 removed, public host 200 |
+| Verified state | 519 backend tests pass (30 files, 2 skipped) + 21 launcher unit tests, `tsc` clean both packages, frontend build clean — re-measured 2026-11-15. First real app on it: `capture-club` live at `capture-club.localhost:8080` with 270 MB of media on `capturehost-appdata-8`, surviving a redeploy into a new container. **2026-11-27:** `capture-club` redeployed twice: deployment 149 at `af0facc` (20:14), then the Mixer/Test UI refresh at `91f1e48` (deployment 150, `capturehost-capture-club-150`, port 8100). `/api/auth/config` reports `enforced: true`, the old containers are gone, and the public host serves the new bundle |
 | Last commit | see `git log --oneline -1` (session 30) |
-| Next action | none — Capture Club is live at `af0facc`; auth is enforced on the public host and the old container is gone. |
+| Next action | none — Capture Club is live at `91f1e48` with the Mixer/Test UI refresh; auth is enforced on the public host. |
 
 ---
 
@@ -1651,6 +1651,24 @@ catch-all last; `capture-club.localhost` → 200 and an unknown host → 404. No
   `9434ac1`; the `c19deec` image tag is absent. The rollback image that exists is
   `capturehost/capture-club:9434ac1` (ID `sha256:1034c451…`). Resolve the ledger the next
   time rollback is exercised; do not assume the deployment row's tag.
+
+
+### 2026-11-27 — Mixer/Test UI refresh deployed (`91f1e48`)
+
+- Deployment **150** is `live`; `capturehost-capture-club-150` runs
+  `capturehost/capture-club:91f1e48` on `127.0.0.1:8100`. Old 149 was removed after health;
+  only the 150 container is running.
+- Pre-deploy DB backup:
+  `/home/capture/backups/capture-club-20261127-2102-pre-ui-deploy.db` (mode 600, 434 MB,
+  sha256 `422664c0645119958aa14822c954da325fe7cf6101a5cfc03ab08629d4f76348`,
+  integrity `ok`, 1,013 images / 4 users / 26 sessions).
+- Served assets include the new `Build a better mix` shell, the lazy
+  `NovelAiTestPanel-Fa8XFxBS.js` with `Run setup` / `Close setup` / `Click an image for full
+  actions`, the 48 KB Inter Latin font, and the new `studio.css` selectors. CSP is enforced;
+  `/api/auth/config` is `{"enforced":true}`; after the age gate `/api/novelai/runs`,
+  `/api/images` and `/media` answer 401.
+- Capture Club’s UI pass is recorded in its `docs/WORKLOG.md`; this dashboard only tracks the
+  deployment row and backup.
 
 ## 10. How to resume (for the next agent)
 
